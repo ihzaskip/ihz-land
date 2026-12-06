@@ -557,21 +557,53 @@ impl Worker {
         }
     }
 
-    /// The picker's search: LRCLIB's hits for `text` worth offering. Paced
-    /// like the lookup, never retried, dropped when a newer track comes.
+    /// The picker's search or track link, paced like the automatic lookup.
     fn search_by_hand(&mut self, text: String) {
         let track_key = self.shared.lock().newest_key.clone();
         let job = Job { track_key, query: TrackQuery::default(), browser: false, attempt: MAX_RETRIES };
-        let result = match self.call(&job, &lrclib::search_text_url(&text)) {
-            Ok(r) if r.status == 200 => lrclib::parse_search(&r.body).map(lrclib::pick_list).map_err(|e| {
-                crate::pwarn!("lyrics: unreadable /api/search reply: {e}");
-                "Unexpected reply from LRCLIB".to_string()
-            }),
-            Ok(r) => Err(format!("{MSG_HTTP} {}", r.status)),
+        let result = match self.picker_results(&job, &text) {
+            Ok(records) => Ok(records),
             Err(Halt::Failed { msg, .. }) => Err(msg),
             Err(Halt::Abandoned) => return,
         };
-        self.sink.send(AppEvent::LyricsSearch { text, result });
+        if self.is_current(&job) {
+            self.sink.send(AppEvent::LyricsSearch { text, result });
+        }
+    }
+
+    fn picker_results(&mut self, job: &Job, text: &str) -> Result<Vec<LrclibRecord>, Halt> {
+        if let Some(url) = lrclib::track_link_url(text) {
+            let response = self.call(job, &url)?;
+            return match response.status {
+                200 => lrclib::parse_get(&response.body)
+                    .map(|record| lrclib::pick_list(vec![record]))
+                    .map_err(|e| self.bad_reply(job, "/api/get/{id}", &e)),
+                404 => Ok(Vec::new()),
+                status => Err(self.http_error(job, status)),
+            };
+        }
+
+        let mut results = self.picker_search(job, text)?;
+        if results.is_empty() {
+            // Video titles often include an uploader or featured artists absent from LRCLIB.
+            let query = TrackQuery { title: text.to_string(), ..Default::default() };
+            for guess in lrclib::title_guesses(&query) {
+                results = self.picker_search(job, &guess.title)?;
+                if !results.is_empty() {
+                    break;
+                }
+            }
+        }
+        Ok(results)
+    }
+
+    fn picker_search(&mut self, job: &Job, text: &str) -> Result<Vec<LrclibRecord>, Halt> {
+        let response = self.call(job, &lrclib::search_text_url(text))?;
+        match response.status {
+            200 => lrclib::parse_search(&response.body).map(lrclib::pick_list)
+                .map_err(|e| self.bad_reply(job, "/api/search", &e)),
+            status => Err(self.http_error(job, status)),
+        }
     }
 
     /// One paced request. 429s set the shared back-off; a short one is waited

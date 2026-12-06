@@ -1105,13 +1105,24 @@ impl AppState {
         crate::clock::day_start_unix(&self.local, self.unix)
     }
 
+    /// The player is a browser video and the person asked for those plain:
+    /// no cover, bars that stand still.
+    pub fn media_quiet(&self) -> bool {
+        self.settings.media_quiet_video && self.media.as_ref().is_some_and(|m| poni_core::nowplaying::is_video(&m.app_id, &m.app_name))
+    }
+
+    /// The player's cover, unless [`Self::media_quiet`].
+    pub fn media_art(&self) -> Option<&Image> {
+        self.media.as_ref().filter(|_| !self.media_quiet()).and_then(|m| m.art.as_ref())
+    }
+
     /// Accent for media UI: art colour when available, else the system accent.
     /// The Oyen theme keeps to Oyen's orange.
     pub fn media_accent(&self) -> Color {
         if self.settings.theme == poni_core::settings::Theme::Oyen {
             return self.accent;
         }
-        self.media.as_ref().and_then(|m| m.art_color).unwrap_or(self.accent)
+        self.media.as_ref().filter(|_| !self.media_quiet()).and_then(|m| m.art_color).unwrap_or(self.accent)
     }
 }
 

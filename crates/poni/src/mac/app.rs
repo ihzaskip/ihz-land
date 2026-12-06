@@ -2516,6 +2516,8 @@ impl App {
                             }
                         }
                         "a" => self.input.keys.push(KeyInput::SelectAll),
+                        "c" => self.input.keys.push(KeyInput::Copy),
+                        "x" => self.input.keys.push(KeyInput::Cut),
                         _ => {}
                     }
                 } else {
@@ -3628,6 +3630,9 @@ impl App {
 
     fn end_frame(&mut self) {
         let d = std::mem::take(&mut self.drawn);
+        if let Some(t) = self.input.copied.take() {
+            services::clipboard::set_text(&t);
+        }
         match d.focus {
             Some(true) => self.focus_text(),
             Some(false) => self.blur_text(),

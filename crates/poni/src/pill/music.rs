@@ -167,6 +167,7 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
     let lyrics_on = st.settings.lyrics;
     let pronounce = st.settings.lyrics_pronunciation;
     let offset_s = f64::from(st.settings.lyrics_offset_ms) / 1000.0;
+    let quiet = st.media_quiet();
     let Some(m) = st.media.as_ref() else { return };
 
     let scale = ui.c.scale().max(0.5);
@@ -197,7 +198,7 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
     classic::follow(&mut a.art_scale, &mut a.art_vel, art_target, classic::ART_OMEGA, dt);
     let art_settled = classic::settle(&mut a.art_scale, &mut a.art_vel, art_target, 0.0005, 0.005);
     anim |= !art_settled;
-    draw_art(ui, m.art.as_ref(), Rect::new(x0, y0, ART, ART), a.art_scale, art_settled.then_some(scale));
+    draw_art(ui, m.art.as_ref().filter(|_| !quiet), Rect::new(x0, y0, ART, ART), a.art_scale, art_settled.then_some(scale));
 
     // The player's name, the title and the artist, in a column that stops
     // short of the equalizer.
@@ -285,7 +286,7 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
 
     // The equalizer dances only on the frames the page gets anyway while
     // music plays (below).
-    let drifting = playing && (has_dur || synced_shown);
+    let drifting = playing && (has_dur || synced_shown) && !quiet;
     let eq = match (playing, drifting) {
         (true, true) => EqState::Dancing,
         (true, false) => EqState::Still,

@@ -105,6 +105,24 @@ pub fn search_text_url(text: &str) -> String {
     with_query(&format!("{API_BASE}/search"), &[("q", text.trim())])
 }
 
+/// Build the API request for a copied LRCLIB track link.
+pub fn track_link_url(text: &str) -> Option<String> {
+    let (scheme, rest) = text.trim().split_once("://")?;
+    let (host, path) = rest.split_once('/')?;
+    if !["https", "http"].iter().any(|s| scheme.eq_ignore_ascii_case(s))
+        || !["lrclib.net", "www.lrclib.net"].iter().any(|h| host.eq_ignore_ascii_case(h))
+    {
+        return None;
+    }
+    let path = path.split(['?', '#']).next()?.trim_end_matches('/');
+    let id = path.strip_prefix("tracks/").or_else(|| path.strip_prefix("api/get/"))?;
+    if !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let id = id.parse::<i64>().ok().filter(|&id| id > 0)?;
+    Some(format!("{API_BASE}/get/{id}"))
+}
+
 /// Most rows the picker lists.
 pub const PICK_MAX: usize = 20;
 
@@ -724,6 +742,17 @@ mod tests {
         ]"#;
         let ids: Vec<i64> = pick_list(parse_search(json).unwrap()).iter().map(|r| r.id).collect();
         assert_eq!(ids, vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn picker_fetches_only_lrclib_track_links_by_id() {
+        let expected = Some("https://lrclib.net/api/get/31982257");
+        for link in ["https://lrclib.net/tracks/31982257", " HTTP://www.lrclib.net/tracks/31982257/?ref=share#lyrics ", "https://lrclib.net/api/get/31982257"] {
+            assert_eq!(track_link_url(link).as_deref(), expected);
+        }
+        for text in ["Sesi Potret", "https://lrclib.net.example.org/tracks/31982257", "https://lrclib.net@elsewhere.test/tracks/31982257", "https://lrclib.net/tracks/0", "https://lrclib.net/tracks/1/2", "https://lrclib.net/search/Sesi%20Potret"] {
+            assert_eq!(track_link_url(text), None, "{text}");
+        }
     }
 
     #[test]

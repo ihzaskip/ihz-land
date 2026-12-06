@@ -331,9 +331,9 @@ pub fn is_live(m: &Mode, st: &AppState) -> bool {
     let Some(media) = st.media.as_ref() else { return false };
     match m {
         Mode::Activity(Activity::Media) if oyen::on(st.settings.theme) => {
-            oyen::music_moving(st.now, media.is_playing(), st.media_paused_at, &st.ui.notes)
+            oyen::music_moving(st.now, media.is_playing() && !st.media_quiet(), st.media_paused_at, &st.ui.notes)
         }
-        Mode::Activity(Activity::Media) | Mode::Activity(Activity::MediaTimer) => media.is_playing(),
+        Mode::Activity(Activity::Media) | Mode::Activity(Activity::MediaTimer) => media.is_playing() && !st.media_quiet(),
         _ => false,
     }
 }
@@ -504,7 +504,7 @@ fn equalizer(ui: &mut Ui, r: Rect, color: Color, playing: bool, t: f64) {
 
 /// Album art (or a note glyph), dimmed while the player is paused.
 fn art_or_icon(ui: &mut Ui, st: &AppState, r: Rect, playing: bool) {
-    let art = st.media.as_ref().and_then(|m| m.art.as_ref());
+    let art = st.media_art();
     ui.c.with_alpha(if playing { 1.0 } else { 0.55 }, |c| match art {
         Some(art) => c.image(art, r, 6.0),
         None => {
@@ -573,6 +573,7 @@ pub fn draw_music(ui: &mut Ui, st: &mut AppState, body: Rect, words: bool) {
     let art = Rect::new(body.x + 12.0, cy - 11.0, 22.0, 22.0);
     let playing = st.media.as_ref().is_some_and(|m| m.is_playing());
     art_or_icon(ui, st, art, playing);
+    let dancing = playing && !st.media_quiet();
     let eq = Rect::new(body.right() - 34.0, cy - 8.0, 20.0, 16.0);
     let sings = words && crate::pill::lyric::sings(st);
     let alpha = if sings { 1.0 } else { peek_alpha(st, body.w) };
@@ -581,13 +582,13 @@ pub fn draw_music(ui: &mut Ui, st: &mut AppState, body: Rect, words: bool) {
         // note floats up beside him on every beat (the ones on his
         // left make way for the words: the sung line or the title).
         let (cx, bar_y) = (body.right() - 26.0, body.bottom() - 5.0);
-        st.ui.notes.step(st.now, playing);
+        st.ui.notes.step(st.now, dancing);
         let sky = Rect::new(body.x, body.y + 1.0, body.w, body.h - 1.0);
         oyen::notes(ui.c, &st.ui.notes, st.now, cx, bar_y, sky, 1.0 - alpha);
-        let f = oyen::music(st.now, playing, st.media_paused_at);
+        let f = oyen::music(st.now, dancing, st.media_paused_at);
         oyen::peek(ui.c, &f, cx, bar_y, OYEN_MEDIA_W, body.y + 1.0);
     } else {
-        equalizer(ui, eq, st.media_accent(), playing, st.now);
+        equalizer(ui, eq, st.media_accent(), dancing, st.now);
     }
     if sings {
         use crate::pill::media::{middle, PAUSED_TEXT, TEXT_CLEAR};

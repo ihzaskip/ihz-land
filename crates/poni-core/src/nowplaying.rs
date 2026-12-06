@@ -73,6 +73,11 @@ pub fn is_browser(app_id: &str) -> bool {
         || ["com.apple.safari", "com.microsoft.edgemac", "company.thebrowser.", "com.kagi.kagimacos", "app.zen-browser."].iter().any(|b| id.starts_with(b))
 }
 
+/// A browser tab that isn't YouTube Music: most likely a video, not a song.
+pub fn is_video(app_id: &str, app_name: &str) -> bool {
+    is_browser(app_id) && app_name != "YouTube Music"
+}
+
 /// The site a browser tab is playing, judged from the browser window's title
 /// ("Paper Boats - YouTube - Google Chrome"); Windows' media controls only
 /// name the browser. Only a window that also shows `media_title` counts, so

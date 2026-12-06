@@ -289,6 +289,7 @@ pub enum Key {
     Lyrics,
     Pronunciation,
     MediaActivity,
+    QuietVideo,
     LyricsOffset,
     HudVolume,
     HudPower,
@@ -515,7 +516,13 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     item(Key::LyricsOffset, "Timing", Some("Shift every line earlier or later"), Ctl::Stepper(offset_text(s.lyrics_offset_ms))),
                 ],
             ),
-            Block::Group(Some("Closed island"), vec![switch(Key::MediaActivity, "Show what's playing", Some("Music or Quran recitation on the closed island"), s.show_media_activity)]),
+            Block::Group(
+                Some("Closed island"),
+                vec![
+                    switch(Key::MediaActivity, "Show what's playing", Some("Music or Quran recitation on the closed island"), s.show_media_activity),
+                    switch(Key::QuietVideo, "Plain look for videos", Some("No cover or moving bars for YouTube and other browser videos"), s.media_quiet_video),
+                ],
+            ),
         ],
         Section::Popups => vec![Block::Group(
             Some("The island shows a pop-up for"),
@@ -751,6 +758,7 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::Lyrics => s.lyrics = !s.lyrics,
         Key::Pronunciation => s.lyrics_pronunciation = !s.lyrics_pronunciation,
         Key::MediaActivity => s.show_media_activity = !s.show_media_activity,
+        Key::QuietVideo => s.media_quiet_video = !s.media_quiet_video,
         // + shows the lines later, as people hear a late line.
         Key::LyricsOffset => s.lyrics_offset_ms = (s.lyrics_offset_ms - step * OFFSET_STEP).clamp(-5000, 5000),
         Key::HudVolume => s.hud_volume = !s.hud_volume,

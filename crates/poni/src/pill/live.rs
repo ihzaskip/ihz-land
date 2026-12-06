@@ -227,7 +227,7 @@ fn draw_download(ui: &mut Ui, st: &AppState, body: Rect) {
 /// Album art in the left end cap (or a note on a grey tile), dimmed while
 /// the player is paused, as in the music pill.
 fn art(ui: &mut Ui, st: &AppState, r: Rect, playing: bool) {
-    let art = st.media.as_ref().and_then(|m| m.art.as_ref());
+    let art = st.media_art();
     ui.c.with_alpha(if playing { 1.0 } else { 0.55 }, |c| match art {
         Some(art) => c.image(art, r, ART_R),
         None => {

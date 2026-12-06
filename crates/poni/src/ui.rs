@@ -45,8 +45,15 @@ pub enum KeyInput {
     Down,
     Home,
     End,
-    /// Ctrl+V (paste from clipboard; the app supplies the text as chars).
+    /// Shift+arrow / Shift+Home / Shift+End: move the caret, growing the selection.
+    SelLeft,
+    SelRight,
+    SelHome,
+    SelEnd,
     SelectAll,
+    /// Ctrl+C / Ctrl+X: the field puts its selection in [`Input::copied`].
+    Copy,
+    Cut,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +95,13 @@ pub struct Input {
     pub focused: Option<WidgetId>,
     /// Caret position (chars) inside the focused field.
     pub caret: usize,
+    /// The other end of the selection in the focused field (chars); none or
+    /// equal to `caret` means nothing is selected.
+    pub anchor: Option<usize>,
+    /// How far the focused field's text is scrolled left so the caret shows.
+    pub scroll_x: f32,
+    /// Text a field copied this frame; the app puts it on the clipboard.
+    pub copied: Option<String>,
 }
 
 impl Input {
@@ -375,10 +389,23 @@ impl<'a, 'g> Ui<'a, 'g> {
     fn text_input_styled(&mut self, id: WidgetId, r: Rect, buf: &mut String, placeholder: &str, max_chars: usize, look: InputLook) -> TextInputResp {
         let resp = self.interact(id, r, CursorKind::Text);
         let mut out = TextInputResp::default();
-        if resp.clicked && self.input.focused != Some(id) {
-            self.input.focused = Some(id);
-            self.input.caret = buf.chars().count();
-            self.wants_focus = Some(true);
+        let st = TextStyle::new(crate::gfx::ts::BODY);
+        let inner = match look {
+            InputLook::Box => r.inset(10.0, 0.0),
+            InputLook::Row { .. } => Rect::new(r.x + 36.0, r.y, (r.w - 46.0).max(0.0), r.h),
+        };
+        // A press puts the caret under the pointer; dragging selects.
+        if resp.pressed {
+            let was = self.input.focused == Some(id);
+            let scroll = if was { self.input.scroll_x } else { 0.0 };
+            let x = self.input.mouse.map_or(0.0, |m| m.x - inner.x + scroll);
+            let at = self.char_at(buf, &st, x);
+            if self.input.just_pressed {
+                self.focus_text(id, at);
+                self.input.anchor = Some(at);
+            }
+            self.input.caret = at;
+            self.repaint = true;
         }
         let focused = self.input.focused == Some(id);
         out.focused = focused;
@@ -386,14 +413,29 @@ impl<'a, 'g> Ui<'a, 'g> {
             let keys = std::mem::take(&mut self.input.keys);
             let mut chars: Vec<char> = buf.chars().collect();
             let mut caret = self.input.caret.min(chars.len());
+            let mut anchor = self.input.anchor.map(|a| a.min(chars.len()));
             for k in keys {
+                let sel = anchor.filter(|a| *a != caret).map(|a| (a.min(caret), a.max(caret)));
+                let cut = |chars: &mut Vec<char>, caret: &mut usize, out: &mut TextInputResp| {
+                    if let Some((a, b)) = sel {
+                        chars.drain(a..b);
+                        *caret = a;
+                        out.changed = true;
+                    }
+                };
                 match k {
                     KeyInput::Char(c) if !c.is_control() => {
+                        cut(&mut chars, &mut caret, &mut out);
+                        anchor = None;
                         if chars.len() < max_chars {
                             chars.insert(caret, c);
                             caret += 1;
                             out.changed = true;
                         }
+                    }
+                    KeyInput::Backspace | KeyInput::Delete if sel.is_some() => {
+                        cut(&mut chars, &mut caret, &mut out);
+                        anchor = None;
                     }
                     KeyInput::Backspace if caret > 0 => {
                         caret -= 1;
@@ -404,36 +446,58 @@ impl<'a, 'g> Ui<'a, 'g> {
                         chars.remove(caret);
                         out.changed = true;
                     }
-                    KeyInput::Left => caret = caret.saturating_sub(1),
-                    KeyInput::Right => caret = (caret + 1).min(chars.len()),
+                    KeyInput::Left => caret = sel.map_or(caret.saturating_sub(1), |s| s.0),
+                    KeyInput::Right => caret = sel.map_or((caret + 1).min(chars.len()), |s| s.1),
                     KeyInput::Home => caret = 0,
-                    KeyInput::End | KeyInput::SelectAll => caret = chars.len(),
+                    KeyInput::End => caret = chars.len(),
+                    KeyInput::SelLeft | KeyInput::SelRight | KeyInput::SelHome | KeyInput::SelEnd => {
+                        anchor.get_or_insert(caret);
+                        caret = match k {
+                            KeyInput::SelLeft => caret.saturating_sub(1),
+                            KeyInput::SelRight => (caret + 1).min(chars.len()),
+                            KeyInput::SelHome => 0,
+                            _ => chars.len(),
+                        };
+                    }
+                    KeyInput::SelectAll => {
+                        anchor = Some(0);
+                        caret = chars.len();
+                    }
+                    KeyInput::Copy | KeyInput::Cut => {
+                        if let Some((a, b)) = sel {
+                            self.input.copied = Some(chars[a..b].iter().collect());
+                            if k == KeyInput::Cut {
+                                cut(&mut chars, &mut caret, &mut out);
+                                anchor = None;
+                            }
+                        }
+                    }
                     KeyInput::Enter => out.submitted = true,
                     KeyInput::Escape => {
                         out.cancelled = true;
                     }
                     _ => {}
                 }
+                if matches!(k, KeyInput::Backspace | KeyInput::Delete | KeyInput::Left | KeyInput::Right | KeyInput::Home | KeyInput::End) {
+                    anchor = None;
+                }
+                self.repaint = true;
             }
             *buf = chars.into_iter().collect();
             self.input.caret = caret;
+            self.input.anchor = anchor;
             if out.cancelled {
-                self.input.focused = None;
-                self.wants_focus = Some(false);
-            }
-            if out.changed || out.submitted || out.cancelled {
-                self.repaint = true;
+                self.blur();
             }
         }
         // Draw.
-        let inner = match look {
+        match look {
             InputLook::Box => {
                 let bg = if focused { Color::white(0.13) } else if resp.hovered { Color::white(0.1) } else { palette::SURFACE };
                 self.c.fill_rrect(r, 9.0, bg);
                 if focused {
                     self.c.stroke_rrect(r, 9.0, Color::white(0.28), 1.0);
                 }
-                r.inset(10.0, 0.0)
             }
             InputLook::Row { accent, icon } => {
                 if focused || resp.hovered {
@@ -446,23 +510,73 @@ impl<'a, 'g> Ui<'a, 'g> {
                     let col = if buf.is_empty() { palette::TEXT_FAINT } else { accent };
                     self.c.icon(i, Rect::from_center(Point::new(r.x + 18.0, r.center().y), 16.0, 16.0), col);
                 }
-                Rect::new(r.x + 36.0, r.y, (r.w - 46.0).max(0.0), r.h)
             }
-        };
-        let st = TextStyle::new(crate::gfx::ts::BODY);
+        }
         if buf.is_empty() {
             self.c.text(placeholder, inner, &st.color(palette::TEXT_FAINT));
-        } else {
+        } else if !focused {
             self.c.text(buf, inner, &st);
         }
         if focused {
-            let before: String = buf.chars().take(self.input.caret).collect();
-            let (w, _) = if before.is_empty() { (0.0, 0.0) } else { self.c.measure(&before, &st, 10_000.0) };
-            let x = (inner.x + w + 0.5).min(inner.right());
-            let cy = r.center().y;
-            self.c.line(Point::new(x, cy - 8.0), Point::new(x, cy + 8.0), Color::white(0.9), 1.5);
+            // The whole line, scrolled so the caret stays in view.
+            let caret = self.input.caret;
+            let cx = self.prefix_w(buf, &st, caret);
+            let full = self.prefix_w(buf, &st, usize::MAX);
+            let room = (inner.w - 2.0).max(0.0);
+            let mut s = self.input.scroll_x;
+            if cx - s > room {
+                s = cx - room;
+            }
+            s = s.min(cx).min((full - room).max(0.0)).max(0.0);
+            self.input.scroll_x = s;
+            let x0 = inner.x - s;
+            self.c.clip(inner.inset(0.0, -2.0).inset(-2.0, 0.0));
+            let sel = self.input.anchor.filter(|a| *a != caret).map(|a| (a.min(caret), a.max(caret)));
+            if let Some((a, b)) = sel {
+                let (xa, xb) = (self.prefix_w(buf, &st, a), self.prefix_w(buf, &st, b));
+                self.c.fill_rrect(Rect::new(x0 + xa, inner.center().y - 9.0, xb - xa, 18.0), 2.0, palette::TEXT.mul_alpha(0.20));
+            }
+            if !buf.is_empty() {
+                self.c.text(buf, Rect::new(x0, inner.y, full + 8.0, inner.h), &st);
+            }
+            if sel.is_none() {
+                let x = x0 + cx + 0.5;
+                let cy = r.center().y;
+                self.c.line(Point::new(x, cy - 8.0), Point::new(x, cy + 8.0), Color::white(0.9), 1.5);
+            }
+            self.c.unclip();
         }
         out
+    }
+
+    /// Width of the first `n` characters of `s`.
+    fn prefix_w(&mut self, s: &str, st: &TextStyle, n: usize) -> f32 {
+        let end = s.char_indices().nth(n).map_or(s.len(), |(b, _)| b);
+        if end == 0 {
+            0.0
+        } else {
+            self.c.measure(&s[..end], st, 100_000.0).0
+        }
+    }
+
+    /// The caret position nearest `x` (DIPs from the text's start).
+    fn char_at(&mut self, s: &str, st: &TextStyle, x: f32) -> usize {
+        // Prefix widths only grow, so a binary search measures ~8 times.
+        let n = s.chars().count();
+        let (mut lo, mut hi) = (0, n);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if self.prefix_w(s, st, mid) <= x {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if lo < n && self.prefix_w(s, st, lo + 1) - x < x - self.prefix_w(s, st, lo) {
+            lo + 1
+        } else {
+            lo
+        }
     }
 
     /// Horizontal progress bar. When `seekable` it can be clicked or dragged:
@@ -496,6 +610,8 @@ impl<'a, 'g> Ui<'a, 'g> {
         if self.input.focused != Some(id) {
             self.input.focused = Some(id);
             self.input.caret = len;
+            self.input.anchor = None;
+            self.input.scroll_x = 0.0;
             self.wants_focus = Some(true);
         }
     }
@@ -503,6 +619,7 @@ impl<'a, 'g> Ui<'a, 'g> {
     pub fn blur(&mut self) {
         if self.input.focused.is_some() {
             self.input.focused = None;
+            self.input.anchor = None;
             self.wants_focus = Some(false);
         }
     }

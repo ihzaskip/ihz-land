@@ -58,18 +58,8 @@ pub fn draw_ayah(ui: &mut Ui, st: &AppState, rect: Rect, size: f32) {
     let ms = q.pos_ms;
     let ayah = &s.ayat[s.ayah_at(ms) - 1];
     let text = ayah.text();
-    let mut spans = Vec::new();
-    let len = text.encode_utf16().count() as u32;
-    if let Some((at, word_len)) = ayah.word_span(ayah.word_at(ms)) {
-        spans.push((at, word_len, st.accent));
-        let after = at + word_len;
-        if after < len {
-            spans.push((after, len - after, palette::TEXT_DIM));
-        }
-    } else {
-        spans.push((0, len, palette::TEXT_DIM));
-    }
-    ui.c.quran_text(&text, rect, size, palette::TEXT, &spans);
+    let active = ayah.word_span(ayah.word_at(ms)).map(|(start, len)| (start, len, palette::TEXT));
+    ui.c.quran_text(&text, rect, size, palette::TEXT_DIM, active.as_slice());
 }
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
@@ -158,8 +148,6 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         cmds.push(if k < s.ayat.len() { QuranCmd::Seek(s.ayat[k].start()) } else { QuranCmd::Open { surah: n + 1, ayah: 1 } });
     }
 
-    // The ayah: the word being recited in the accent, the words still to
-    // come dimmer, the ones said in full white.
     draw_ayah(ui, st, Rect::new(area.x, y0 + ARABIC_Y, area.w, ARABIC_H), ARABIC_SIZE);
 
     // Its meaning, smaller when long; what still doesn't fit is cut.

@@ -1374,18 +1374,27 @@ impl App {
             }
             WM_KEYDOWN => {
                 if self.text_focus {
+                    let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+                    let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
                     let k = match VIRTUAL_KEY(wp.0 as u16) {
                         VK_BACK => Some(KeyInput::Backspace),
                         VK_DELETE => Some(KeyInput::Delete),
                         VK_RETURN => Some(KeyInput::Enter),
                         VK_ESCAPE => Some(KeyInput::Escape),
+                        VK_LEFT if shift => Some(KeyInput::SelLeft),
+                        VK_RIGHT if shift => Some(KeyInput::SelRight),
+                        VK_HOME if shift => Some(KeyInput::SelHome),
+                        VK_END if shift => Some(KeyInput::SelEnd),
                         VK_LEFT => Some(KeyInput::Left),
                         VK_RIGHT => Some(KeyInput::Right),
                         VK_UP => Some(KeyInput::Up),
                         VK_DOWN => Some(KeyInput::Down),
                         VK_HOME => Some(KeyInput::Home),
                         VK_END => Some(KeyInput::End),
-                        VK_V if unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
+                        VK_A if ctrl => Some(KeyInput::SelectAll),
+                        VK_C if ctrl => Some(KeyInput::Copy),
+                        VK_X if ctrl => Some(KeyInput::Cut),
+                        VK_V if ctrl => {
                             if let Some(text) = services::clipboard::read_text(self.hwnd) {
                                 for c in text.chars().filter(|c| !c.is_control()) {
                                     self.input.keys.push(KeyInput::Char(c));
@@ -3819,6 +3828,9 @@ impl App {
             self.gfx.set_shown(true);
         }
 
+        if let Some(t) = self.input.copied.take() {
+            services::clipboard::set_text(self.hwnd, &t);
+        }
         match focus {
             Some(true) => self.focus_text(),
             Some(false) => self.blur_text(),

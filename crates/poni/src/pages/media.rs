@@ -19,9 +19,9 @@
 //! frame time, a text-measurement cache) lives in a UI-thread `thread_local`.
 
 use crate::commands::{Command, LyricsCmd, MediaCmd};
-use crate::gfx::{ts, TextStyle, Weight};
+use crate::gfx::{ts, Image, TextStyle, Weight};
 use crate::icons::Icon;
-use crate::state::{AppState, LyricPick, LyricsState, LyricsStatus, MediaSession, PageUiState};
+use crate::state::{AppState, LyricPick, LyricsState, LyricsStatus, PageUiState};
 use crate::ui::{wid, wid_n, PillStyle, Ui, WidgetId, PILL_GAP, PILL_SMALL};
 use poni_core::addons;
 use poni_core::datetime::fmt_duration;
@@ -342,6 +342,7 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
     let now = st.now;
     let accent = st.media_accent();
     let lyrics_enabled = st.settings.lyrics;
+    let art = st.media_art().cloned();
     let Some(m) = st.media.as_ref() else { return };
 
     let scale = ui.c.scale().max(0.5);
@@ -379,7 +380,7 @@ fn draw_session(ui: &mut Ui, st: &mut AppState, area: Rect, a: &mut Anim, fr: &F
     let art_settled = settle(&mut a.art_scale, &mut a.art_vel, art_target, 0.0005, 0.005);
     anim |= !art_settled;
     let art_px = if art_settled { Some(scale) } else { None };
-    draw_art(ui, m, Rect::new(x0, y0 + ART_TOP, ART, ART), a.art_scale, art_px);
+    draw_art(ui, art.as_ref(), Rect::new(x0, y0 + ART_TOP, ART, ART), a.art_scale, art_px);
 
     // Title, artist, player.
     let title = match m.title.trim() {
@@ -522,14 +523,14 @@ pub(crate) fn push_media(st: &mut AppState, c: MediaCmd) {
 
 /// Cover art (or a placeholder tile) scaled about its centre by `scale`;
 /// snapped to device pixels when `px_scale` is given (i.e. at rest).
-fn draw_art(ui: &mut Ui, m: &MediaSession, r: Rect, scale: f32, px_scale: Option<f32>) {
+fn draw_art(ui: &mut Ui, art: Option<&Image>, r: Rect, scale: f32, px_scale: Option<f32>) {
     let mut rr = Rect::from_center(r.center(), r.w * scale, r.h * scale);
     if let Some(s) = px_scale {
         let (x0, y0) = (snap(rr.x, s), snap(rr.y, s));
         rr = Rect::new(x0, y0, snap(rr.right(), s) - x0, snap(rr.bottom(), s) - y0);
     }
     let radius = ART_RADIUS * scale;
-    match &m.art {
+    match art {
         Some(img) => {
             ui.c.image(img, rr, radius);
             // Hairline so dark covers keep an edge on the black island.
@@ -791,7 +792,7 @@ fn picker(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let none_w = ui.pill_width("Tanpa lirik", false, true);
     let none = Rect::new(auto.x - PILL_GAP - none_w, y, none_w, PILL_SMALL);
     let input = Rect::new(area.x, area.y, (none.x - 12.0 - area.x).max(0.0), PICK_SEARCH_H);
-    let resp = ui.text_input_row(wid(PICK_FIELD), input, &mut p.query, "Judul dan artis", 80, accent, Some(Icon::Lyrics));
+    let resp = ui.text_input_row(wid(PICK_FIELD), input, &mut p.query, "Judul lagu atau tautan LRCLIB", 256, accent, Some(Icon::Lyrics));
     if resp.submitted {
         search(st, &mut p);
     }
@@ -812,7 +813,7 @@ fn picker(ui: &mut Ui, st: &mut AppState, area: Rect) {
         None if p.asked.is_empty() => ui.c.text("Tekan Enter untuk mencari di LRCLIB", line, &note),
         None => ui.c.text("Mencari\u{2026}", line, &note),
         Some(Err(e)) => ui.c.text(e, line, &note),
-        Some(Ok(v)) if v.is_empty() => ui.c.text("Tidak ada lirik untuk pencarian ini", line, &note),
+        Some(Ok(v)) if v.is_empty() => ui.c.text("Lirik tidak ditemukan. Coba judul saja atau tautan lagu dari LRCLIB.", line, &note),
         Some(Ok(v)) => {
             let rows = ((list.h / PICK_ROW_H).floor() as usize).max(1);
             let max = v.len().saturating_sub(rows);

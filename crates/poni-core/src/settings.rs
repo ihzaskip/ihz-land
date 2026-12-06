@@ -96,6 +96,8 @@ pub struct Settings {
     pub lyrics_pronunciation: bool,
     /// Shift synced lyrics: positive shows each line earlier (ms).
     pub lyrics_offset_ms: i32,
+    /// Browser videos (`nowplaying::is_video`) show no cover and still bars.
+    pub media_quiet_video: bool,
     pub hud_volume: bool,
     pub hud_power: bool,
     pub hud_bluetooth: bool,
@@ -277,6 +279,7 @@ impl Default for Settings {
             lyrics: true,
             lyrics_pronunciation: true,
             lyrics_offset_ms: 0,
+            media_quiet_video: false,
             hud_volume: true,
             hud_power: true,
             hud_bluetooth: true,
